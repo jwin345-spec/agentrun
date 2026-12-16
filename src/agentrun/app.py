@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import json
 import logging
 from collections.abc import AsyncIterator
 from datetime import datetime
@@ -29,6 +31,15 @@ class CreateRun(BaseModel):
     input: Annotated[str, Field(min_length=1, max_length=20_000)]
     system: Annotated[str | None, Field(max_length=20_000)] = None
     max_steps: Annotated[int | None, Field(ge=1, le=50)] = None
+
+    def fingerprint(self) -> str:
+        """Hash of what the client asked for, independent of key order and spacing.
+
+        Server defaults are deliberately left out, so changing the configured system prompt
+        or step limit does not turn an honest retry into a conflict.
+        """
+        canonical = json.dumps(self.model_dump(exclude_none=True), sort_keys=True)
+        return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 class RunView(BaseModel):
@@ -132,6 +143,7 @@ def create_app(
                 model=model_client.name,
                 max_steps=body.max_steps or settings.max_steps,
                 idempotency_key=idempotency_key,
+                request_fingerprint=body.fingerprint(),
             )
         except IdempotencyConflict:
             raise HTTPException(

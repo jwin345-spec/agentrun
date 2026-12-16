@@ -59,6 +59,18 @@ class Run(Base):
     finished_at: Mapped[datetime | None]
 
 
+class IdempotencyRecord(Base):
+    """What the client sent with an idempotency key, so a replay can be told from a reuse.
+
+    A table of its own so that ``create_all`` adds it to a database that already has runs.
+    """
+
+    __tablename__ = "idempotency_records"
+
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    request_fingerprint: Mapped[str] = mapped_column(String(64))
+
+
 class Step(Base):
     """One model call or one tool call. Together they are the run's execution history."""
 

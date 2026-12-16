@@ -130,12 +130,22 @@ Interactive API docs are at `http://localhost:8000/docs`.
 
 | Method | Path                       | Description                                                   |
 | ------ | -------------------------- | ------------------------------------------------------------- |
-| POST   | `/runs`                    | Queue a run. `Idempotency-Key` header replays the original run; reusing a key with a different body returns 409. |
+| POST   | `/runs`                    | Queue a run. `Idempotency-Key` header replays the original run; reusing a key with a different `input`, `system` or `max_steps` returns 409. |
 | GET    | `/runs/{id}`               | Status, output or error, token usage, attempts.               |
 | GET    | `/runs/{id}/steps`         | Ordered model and tool steps with request, response, status and duration. |
 | GET    | `/runs/{id}/transcript`    | The full conversation as sent to the model.                   |
 | GET    | `/tools`                   | Registered tool definitions.                                  |
 | GET    | `/healthz`                 | Liveness.                                                     |
+
+### Idempotency keys
+
+The server stores a SHA-256 fingerprint of the body the client sent with each key. A retry
+matches regardless of JSON key order or spacing, and `null` is the same as leaving a field
+out. Server defaults are not part of the fingerprint, so changing the configured system
+prompt or step limit between a request and its retry does not cause a 409. Sending a field
+explicitly where the first request omitted it does count as a different body.
+
+Runs created before fingerprints were stored are still compared by `input` only.
 
 ## Configuration
 

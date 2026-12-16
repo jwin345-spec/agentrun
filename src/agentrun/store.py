@@ -15,7 +15,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from agentrun.db import Run, RunStatus, Step, utcnow
+from agentrun.db import IdempotencyRecord, Run, RunStatus, Step, utcnow
 
 
 class LeaseLost(Exception):
@@ -40,8 +40,13 @@ class Store:
         model: str,
         max_steps: int,
         idempotency_key: str | None = None,
+        request_fingerprint: str | None = None,
     ) -> tuple[Run, bool]:
-        """Insert a queued run. Returns ``(run, created)``; replays return the original run."""
+        """Insert a queued run. Returns ``(run, created)``; replays return the original run.
+
+        A key reused with a different ``input`` or ``request_fingerprint`` raises
+        :class:`IdempotencyConflict`.
+        """
         run = Run(
             id=str(uuid.uuid4()),
             status=RunStatus.QUEUED,
@@ -55,6 +60,9 @@ class Store:
         try:
             async with self._sessions.begin() as s:
                 s.add(run)
+                if idempotency_key is not None and request_fingerprint is not None:
+                    await s.flush()  # the run row must exist before the row that references it
+                    s.add(IdempotencyRecord(run_id=run.id, request_fingerprint=request_fingerprint))
             return run, True
         except IntegrityError:
             if idempotency_key is None:
@@ -63,7 +71,10 @@ class Store:
                 existing = (
                     await s.execute(select(Run).where(Run.idempotency_key == idempotency_key))
                 ).scalar_one()
-            if existing.input != input:
+                record = await s.get(IdempotencyRecord, existing.id)
+            # A run stored without a fingerprint can only be compared by its input.
+            changed = record is not None and record.request_fingerprint != request_fingerprint
+            if changed or existing.input != input:
                 raise IdempotencyConflict(idempotency_key) from None
             return existing, False
 
